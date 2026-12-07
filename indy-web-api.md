@@ -192,16 +192,19 @@ Two paths, depending on the granularity.
 
 ### 3a. Quick VAT change on one subdivision
 
-`POST /api/transactions/:transactionId/vat`
+`PUT /api/accounting/transactions/:transactionId/subdivisions/:subdivisionId/vat`
+(since 2026-12; `POST /api/transactions/:transactionId/vat` now answers
+`404 app.route.not_found`)
 
 ```json
-{ "subdivisionId": "<id>", "tvaRate": 2000, "tvaToBeDefined": false }
+{ "newVat": { "type": "fr", "rate": 2000 } }
 ```
 
-`tvaRate` is in **basis points** (2000 = 20 %, 1000 = 10 %, 550 = 5,5 %, 0 = exonéré).
-`tvaToBeDefined: true` is the "TVA à définir" state; `tvaIntracom` carries
-`{ type, rate }` for intracom operations. Omit it for French VAT: since
-2026-10 the API rejects `null` with `400 body/tvaIntracom must be object`.
+`rate` is in **basis points** (2000 = 20 %, 1000 = 10 %, 550 = 5,5 %, 0 = exonéré).
+`type` is one of `fr`, `eu`, `not-eu`, `oss`, `autoliquidation-fr`,
+`toBeDefined` ("TVA à définir", sent with rate 0). Intra-EU B2B sales are
+booked `eu` + 2000 (Indy computes the reverse-charged VAT on the full amount).
+The response is `{ transactions: { <id>: <transaction model> } }`.
 
 ### 3b. Full edit — description, date, amount, annotation, and the whole VAT split
 

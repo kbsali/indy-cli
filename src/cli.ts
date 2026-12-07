@@ -11,6 +11,7 @@ import {
   parseSubdivision,
   type SubdivisionInput,
   toCents,
+  type VatType,
 } from "./client.ts";
 import { transactionsToTable, transactionsToTsv } from "./format.ts";
 
@@ -46,8 +47,9 @@ Output:
 
 vat options:
   --rate <basis points>    2000 = 20 %, 0 = exonéré  (required)
+  --type <type>            fr (default) | eu | not-eu | oss | autoliquidation-fr
   --subdivision <id>       default: the transaction's only modifiable subdivision
-  --to-be-defined          set "TVA à définir"
+  --to-be-defined          set "TVA à définir" (--rate is then ignored)
 
 split options:
   --line <amount:account[:rate]>   repeatable, amounts in euros, signed
@@ -87,6 +89,7 @@ const options = {
   json: { type: "boolean" },
   tsv: { type: "boolean" },
   rate: { type: "string" },
+  type: { type: "string" },
   subdivision: { type: "string" },
   "to-be-defined": { type: "boolean" },
   line: { type: "string", multiple: true },
@@ -359,11 +362,15 @@ async function main(argv: string[]) {
         }
         subdivisionId = modifiable[0]!.id;
       }
+      const rate = Number.parseInt(flags.rate, 10);
+      if (Number.isNaN(rate)) throw new Error(`Invalid --rate ${flags.rate}`);
       const result = await client.setVat({
         transactionId,
         subdivisionId,
-        tvaRate: Number.parseInt(flags.rate, 10),
-        tvaToBeDefined: flags["to-be-defined"] ?? false,
+        type: flags["to-be-defined"]
+          ? "toBeDefined"
+          : ((flags.type ?? "fr") as VatType),
+        rate,
       });
       return console.log(JSON.stringify(result, null, 2));
     }

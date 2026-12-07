@@ -283,3 +283,39 @@ test("decryptValue rejects an unknown encryption version", () => {
   ).toThrow('Unsupported cookie encryption "v12"');
   expect(decryptValue(Buffer.from("plain"), keys, 24)).toBe("plain");
 });
+
+test("setVat PUTs newVat on the subdivision route; toBeDefined sends rate 0", async () => {
+  const calls = stubFetch([
+    [200, {}],
+    [200, {}],
+  ]);
+  await client().setVat({
+    transactionId: "t",
+    subdivisionId: "s",
+    type: "fr",
+    rate: 1000,
+  });
+  await client().setVat({
+    transactionId: "t",
+    subdivisionId: "s",
+    type: "toBeDefined",
+    rate: 2000,
+  });
+  expect(calls[0]!.url).toBe(
+    "https://indy.test/accounting/transactions/t/subdivisions/s/vat"
+  );
+  expect(JSON.parse(calls[0]!.body!)).toEqual({
+    newVat: { type: "fr", rate: 1000 },
+  });
+  expect(JSON.parse(calls[1]!.body!)).toEqual({
+    newVat: { type: "toBeDefined", rate: 0 },
+  });
+  await expect(
+    client().setVat({
+      transactionId: "t",
+      subdivisionId: "s",
+      type: "xx" as never,
+      rate: 0,
+    })
+  ).rejects.toThrow("Invalid VAT type");
+});
