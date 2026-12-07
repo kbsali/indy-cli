@@ -47,6 +47,17 @@ export type Transaction = {
   subdivisions: Subdivision[];
 };
 
+/** `newVat.type` values, from the SPA's VAT type constants. */
+export const VAT_TYPES = [
+  "fr",
+  "eu",
+  "not-eu",
+  "oss",
+  "autoliquidation-fr",
+  "toBeDefined",
+] as const;
+export type VatType = (typeof VAT_TYPES)[number];
+
 export type TransactionList = {
   transactions: Transaction[];
   nbTransactions: number;
@@ -446,23 +457,24 @@ export class IndyClient {
 
   // --- VAT ----------------------------------------------------------------
 
-  setVat(input: {
+  /** `type: "toBeDefined"` is "TVA à définir"; its rate is sent as 0. */
+  async setVat(input: {
     transactionId: string;
     subdivisionId: string;
-    tvaRate: number;
-    tvaIntracom?: unknown;
-    tvaToBeDefined?: boolean;
+    type: VatType;
+    rate: number;
   }): Promise<unknown> {
-    const {
-      transactionId,
-      subdivisionId,
-      tvaRate,
-      tvaIntracom,
-      tvaToBeDefined = false,
-    } = input;
-    return this.request("POST", `/transactions/${transactionId}/vat`, {
-      body: { subdivisionId, tvaRate, tvaIntracom, tvaToBeDefined },
-    });
+    const { transactionId, subdivisionId, type, rate } = input;
+    if (!VAT_TYPES.includes(type)) {
+      throw new Error(
+        `Invalid VAT type "${type}", expected one of ${VAT_TYPES.join(", ")}`
+      );
+    }
+    return this.request(
+      "PUT",
+      `/accounting/transactions/${transactionId}/subdivisions/${subdivisionId}/vat`,
+      { body: { newVat: { type, rate: type === "toBeDefined" ? 0 : rate } } }
+    );
   }
 
   /** Full edit: description/date/amount/annotation plus the whole VAT split. */

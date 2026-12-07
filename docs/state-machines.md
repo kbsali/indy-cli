@@ -112,27 +112,25 @@ Limits:
 
 ## 3. Subdivision VAT state
 
-Each subdivision carries `tva_rate`, `tvaToBeDefined` and an optional
-`tvaIntracom`. Together they encode 3 states.
+Each subdivision carries `vat: { type, rate }`. `vat` writes it as
+`newVat`; the type encodes 3 kinds of state.
 
 ```mermaid
 flowchart TB
-  TBD["TVA à définir<br/>tvaToBeDefined: true"]
-  FR["French rate<br/>tvaRate in basis points, no tvaIntracom"]
-  IC["Intracom<br/>tvaIntracom: { type, rate }"]
+  TBD["TVA à définir<br/>type: toBeDefined, rate 0"]
+  FR["French rate<br/>type: fr, rate in basis points"]
+  IC["Foreign or reverse charge<br/>type: eu, not-eu, oss, autoliquidation-fr"]
   TBD -- "vat --rate N" --> FR
   FR -- "vat --rate N --to-be-defined" --> TBD
   FR -- "vat --rate M" --> FR
-  FR -. "no CLI flag" .-> IC
+  FR -- "vat --type eu --rate N" --> IC
   IC -- "vat --rate N or split" --> FR
 ```
 
 Limits:
 
-- `--to-be-defined` still requires `--rate`, so the CLI sends a rate and
-  `tvaToBeDefined: true` together. Which one wins is up to the server.
-- No CLI path reaches the intracom state; `setVat` accepts `tvaIntracom`
-  but `cli.ts` never passes it.
+- `--to-be-defined` still requires `--rate`; the CLI then sends rate 0.
+- `--type` is checked against `VAT_TYPES` before any request.
 - `vat` without `--subdivision` only works with exactly 1 subdivision where
   `modifiable !== false`; 0 or 2+ throws.
 - `split` always writes `tvaToBeDefined: false`: it leaves the "à définir"

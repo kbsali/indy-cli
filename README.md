@@ -107,6 +107,8 @@ indy unpaired
 
 # Set the VAT rate of a single-category transaction (2000 = 20 %)
 indy vat <transactionId> --rate 2000
+# Intra-EU B2B sale (reverse charge)
+indy vat <transactionId> --type eu --rate 2000
 
 # Ventilate a multi-rate ticket: 25,33 € at 20 % + 4,66 € at 10 %
 indy split <transactionId> --line -25,33:626100:2000 --line -4,66:626100:1000
