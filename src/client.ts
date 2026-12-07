@@ -50,8 +50,99 @@ export type Transaction = {
 export type TransactionList = {
   transactions: Transaction[];
   nbTransactions: number;
-  toCategorizeCount: number;
 };
+
+/** A transaction as `POST /transactions` and `GET /accounting/transactions/:id` return it. */
+export type ApiTransaction = {
+  transactionId: string;
+  date: string;
+  description: string;
+  totalAmountInCents: number;
+  isVerified: boolean;
+  isDeleted: boolean;
+  receiptIds?: string[];
+  subdivisions: Array<{
+    subdivisionId: string;
+    /** "contrepartie" is the bank side, not editable; "categorie" lines are. */
+    subdivisionType: string;
+    amountInCents: number;
+    accountingAccountNumber: string;
+    vat?: { type: string; rate: number; amountInCents: number };
+  }>;
+};
+
+/**
+ * Maps the API's model to the CLI's `Transaction`, so commands and output
+ * formats keep one shape. "TVA à définir" has no rate: `tva_rate` is null.
+ */
+export function fromApiTransaction(api: ApiTransaction): Transaction {
+  return {
+    _id: api.transactionId,
+    date: api.date,
+    description: api.description,
+    amountInCents: api.totalAmountInCents,
+    isVerified: api.isVerified,
+    isDeleted: api.isDeleted,
+    receiptIds: api.receiptIds,
+    subdivisions: api.subdivisions.map((s) => ({
+      id: s.subdivisionId,
+      amount_in_cents: s.amountInCents,
+      accounting_account: { number: s.accountingAccountNumber },
+      tva_rate:
+        !s.vat || s.vat.type === "toBeDefined" ? null : (s.vat.rate ?? null),
+      tva_amount_in_cents: s.vat?.amountInCents ?? null,
+      modifiable: s.subdivisionType !== "contrepartie",
+    })),
+  };
+}
+
+/** `ListParams` to the SPA's `uiFilterDesc`: empty values are left out. */
+export function toFilterDesc(params: ListParams): Record<string, unknown> {
+  const range = {
+    above:
+      params.amountFrom === undefined
+        ? undefined
+        : Math.round(params.amountFrom * 100),
+    under:
+      params.amountTo === undefined
+        ? undefined
+        : Math.round(params.amountTo * 100),
+    displayIncomeExpense: params.displayIngressOutflow
+      ? params.displayIngressOutflow === "ingress"
+        ? "income"
+        : "expense"
+      : undefined,
+  };
+  const desc: Record<string, unknown> = {
+    period:
+      params.dateFrom || params.dateTo
+        ? { startDate: params.dateFrom, endDate: params.dateTo }
+        : undefined,
+    accountingAccountNumber: params.categories,
+    hasReceipts:
+      params.hasReceipt === undefined
+        ? undefined
+        : params.hasReceipt
+          ? "yes"
+          : "no",
+    vatType: params.vatType,
+    vatRate: params.vatRate,
+    amountInCentsRange: Object.values(range).some((v) => v !== undefined)
+      ? range
+      : undefined,
+    fullText: params.search,
+    bankAccountIds: params.bankAccountIds,
+    transactionTypes: params.transactionTypes,
+    // Not deleted is the API default: only "yes" and "both" are sent.
+    transactionIsDeleted: params.deleted === "no" ? undefined : params.deleted,
+    transactionIsVerified: params.verified,
+  };
+  return Object.fromEntries(
+    Object.entries(desc).filter(
+      ([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0)
+    )
+  );
+}
 
 export type SubdivisionInput = {
   amountInCents: number;
@@ -215,17 +306,24 @@ export class IndyClient {
 
   // --- transactions -------------------------------------------------------
 
-  listTransactions(
+  async listTransactions(
     params: ListParams = {},
     page = 1
   ): Promise<TransactionList> {
-    return this.request<TransactionList>(
-      "GET",
-      "/transactions/transactions-list",
-      {
-        query: { ...params, page },
-      }
-    );
+    const result = await this.request<{
+      transactions: ApiTransaction[];
+      totalMatchingTransactionsCount: number;
+    }>("POST", "/transactions", {
+      body: {
+        uiFilterDesc: toFilterDesc(params),
+        uiPaginationDesc: { type: "pageIndex", pageIndex: page },
+        withTotal: true,
+      },
+    });
+    return {
+      transactions: result.transactions.map(fromApiTransaction),
+      nbTransactions: result.totalMatchingTransactionsCount,
+    };
   }
 
   /**
@@ -258,12 +356,11 @@ export class IndyClient {
     params: ListParams = {}
   ): Promise<Transaction> {
     try {
-      const result = await this.request<
-        { transaction?: Transaction } | Transaction
-      >("GET", `/accounting/transactions/${transactionId}`);
-      const transaction =
-        "transaction" in result ? result.transaction : (result as Transaction);
-      if (transaction?._id) return transaction;
+      const result = await this.request<ApiTransaction | undefined>(
+        "GET",
+        `/accounting/transactions/${transactionId}`
+      );
+      if (result?.transactionId) return fromApiTransaction(result);
     } catch (error) {
       if (!isScanFallback(error)) throw error;
     }

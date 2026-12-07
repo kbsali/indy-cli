@@ -4,6 +4,7 @@ import { decryptValue } from "./browser-cookie.ts";
 import { exclusive, listParams } from "./cli.ts";
 import {
   buildQuery,
+  fromApiTransaction,
   IndyClient,
   IndyError,
   isScanFallback,
@@ -11,8 +12,9 @@ import {
   PAGE_SIZE,
   parseSubdivision,
   toCents,
+  toFilterDesc,
 } from "./client.ts";
-import type { Transaction } from "./client.ts";
+import type { ApiTransaction, Transaction } from "./client.ts";
 import { euros, rate, transactionsToTsv, tsvRow } from "./format.ts";
 
 test("buildQuery serializes arrays with brackets and skips empties", () => {
@@ -95,14 +97,80 @@ test("transactionsToTsv emits a header plus one row per transaction", () => {
 
 // --- state transitions (fetch stubbed, no network) -------------------------
 
-const tx = (id: string): Transaction => ({
-  _id: id,
+const tx = (id: string): ApiTransaction => ({
+  transactionId: id,
   date: "2026-01-01",
   description: id,
-  amountInCents: -100,
+  totalAmountInCents: -100,
   isVerified: false,
   isDeleted: false,
   subdivisions: [],
+});
+
+test("fromApiTransaction maps ids, amounts, VAT and the bank side", () => {
+  const vat = (type: string, rate: number) => ({
+    type,
+    rate,
+    amountInCents: 0,
+  });
+  const mapped = fromApiTransaction({
+    ...tx("a"),
+    receiptIds: ["r1"],
+    subdivisions: [
+      {
+        subdivisionId: "bank",
+        subdivisionType: "contrepartie",
+        amountInCents: 100,
+        accountingAccountNumber: "512001",
+        vat: vat("fr", 0),
+      },
+      {
+        subdivisionId: "cat",
+        subdivisionType: "categorie",
+        amountInCents: -100,
+        accountingAccountNumber: "625700",
+        vat: vat("toBeDefined", 0),
+      },
+    ],
+  });
+  expect(mapped._id).toBe("a");
+  expect(mapped.amountInCents).toBe(-100);
+  expect(mapped.receiptIds).toEqual(["r1"]);
+  expect(
+    mapped.subdivisions.map((s) => [s.id, s.modifiable, s.tva_rate])
+  ).toEqual([
+    ["bank", false, 0],
+    ["cat", true, null],
+  ]);
+});
+
+test("toFilterDesc maps list params and drops empty ones", () => {
+  expect(toFilterDesc({})).toEqual({});
+  expect(
+    toFilterDesc({
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      categories: ["625700"],
+      hasReceipt: false,
+      amountFrom: 10.5,
+      displayIngressOutflow: "outflow",
+      deleted: "no",
+      verified: "yes",
+      search: "sncf",
+      vatRate: [],
+    })
+  ).toEqual({
+    period: { startDate: "2026-11-01", endDate: "2026-11-30" },
+    accountingAccountNumber: ["625700"],
+    hasReceipts: "no",
+    amountInCentsRange: {
+      above: 1050,
+      under: undefined,
+      displayIncomeExpense: "expense",
+    },
+    fullText: "sncf",
+    transactionIsVerified: "yes",
+  });
 });
 
 /** Answers fetch calls in order; records the requested URLs and bodies. */
@@ -142,18 +210,20 @@ test("getTransaction rethrows a 5xx instead of scanning", async () => {
 test("getTransaction scans on 404 and passes deleted=both through", async () => {
   const calls = stubFetch([
     [404, {}],
-    [200, { transactions: [tx("a")], nbTransactions: 1 }],
+    [200, { transactions: [tx("a")], totalMatchingTransactionsCount: 1 }],
   ]);
   const found = await client().getTransaction("a", { deleted: "both" });
   expect(found._id).toBe("a");
-  expect(calls[1]!.url).toContain("deleted=both");
+  expect(JSON.parse(calls[1]!.body!).uiFilterDesc.transactionIsDeleted).toBe(
+    "both"
+  );
 });
 
 test("getTransaction stops at nbTransactions, no extra empty page", async () => {
   const page = Array.from({ length: PAGE_SIZE }, (_, i) => tx(`t${i}`));
   const calls = stubFetch([
     [404, {}],
-    [200, { transactions: page, nbTransactions: PAGE_SIZE }],
+    [200, { transactions: page, totalMatchingTransactionsCount: PAGE_SIZE }],
   ]);
   await expect(client().getTransaction("missing")).rejects.toThrow("not found");
   expect(calls).toHaveLength(2);
@@ -162,17 +232,23 @@ test("getTransaction stops at nbTransactions, no extra empty page", async () => 
 test("listAllTransactions drops a row repeated by a shifted page", async () => {
   const first = Array.from({ length: PAGE_SIZE }, (_, i) => tx(`t${i}`));
   stubFetch([
-    [200, { transactions: first, nbTransactions: PAGE_SIZE + 2 }],
+    [
+      200,
+      { transactions: first, totalMatchingTransactionsCount: PAGE_SIZE + 2 },
+    ],
     [
       200,
       {
         transactions: [tx(`t${PAGE_SIZE - 1}`), tx("last")],
-        nbTransactions: PAGE_SIZE + 2,
+        totalMatchingTransactionsCount: PAGE_SIZE + 2,
       },
     ],
   ]);
   const all = await client().listAllTransactions();
-  expect(all.map((t) => t._id)).toEqual([...first.map((t) => t._id), "last"]);
+  expect(all.map((t) => t._id)).toEqual([
+    ...first.map((t) => t.transactionId),
+    "last",
+  ]);
 });
 
 test("updateTransaction sends no annotation unless one is given", async () => {
