@@ -174,11 +174,11 @@ Limits:
 ```mermaid
 flowchart TB
   P1["GET /accounting/transactions/:id"] --> R1{result}
-  R1 -- "has _id" --> FOUND([return transaction])
-  R1 -- "no _id" --> P2
+  R1 -- "has transactionId" --> FOUND([return transaction])
+  R1 -- "no transactionId" --> P2
   R1 -- "4xx except 401" --> P2
   R1 -- "401, 5xx, network" --> THROW[[rethrow]]
-  P2["scan list page N, from 1"] --> R2{id on the page?}
+  P2["POST /transactions, page N from 1"] --> R2{id on the page?}
   R2 -- yes --> FOUND
   R2 -- "no, page full and seen < nbTransactions" --> P2
   R2 -- "no, page short or seen >= nbTransactions" --> NF[[throw: not found]]
@@ -187,11 +187,12 @@ flowchart TB
 ## 6. Pagination
 
 `listAllTransactions` state: `page`, `seen`, rows keyed by `_id`. It stops
-on a short page or when `seen >= nbTransactions`.
+on a short page or when `seen >= nbTransactions` (the API's
+`totalMatchingTransactionsCount`, requested with `withTotal: true`).
 
 ```mermaid
 flowchart TB
-  S([page = 1]) --> G[GET page]
+  S([page = 1]) --> G[POST /transactions, pageIndex = page]
   G --> M[merge rows by _id]
   M --> C{short page, or seen >= nbTransactions?}
   C -- yes --> D([return rows])

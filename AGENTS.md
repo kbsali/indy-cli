@@ -62,3 +62,5 @@ then `bunx oxlint`. CI runs `bun test` and `bun run check`.
 
 Public repo: never commit to `main`. Work on a branch, open a PR, and
 squash-merge only after Kevin approves.
+
+Open work lives in `TODO.md`: keep it current in the same commit as the work.

@@ -36,53 +36,76 @@ sequenceDiagram
     participant API as app.indy.fr/api
     C->>API: POST /auth/login { email, password, turnstileToken }
     API-->>C: Set-Cookie: __Http-sid=… (HttpOnly)
-    C->>API: GET /transactions/transactions-list<br/>Cookie: __Http-sid=…
-    API-->>C: { transactions, nbTransactions, toCategorizeCount }
+    C->>API: POST /transactions { uiFilterDesc, uiPaginationDesc }<br/>Cookie: __Http-sid=…
+    API-->>C: { transactions, totalMatchingTransactionsCount, subdivisionResourceLinks }
     Note over C,API: Firebase ID token alone -> 401 auth.unauthorized
 ```
 
 ## 1. Listing and filtering transactions
 
-`GET /api/transactions/transactions-list`
+`POST /api/transactions` (since 2026-12; `GET /api/transactions/transactions-list`
+now answers `404 app.route.not_found`). Found in the SPA bundle (`index-*.js`,
+functions building `uiFilterDesc` and calling `postRequest("/api/transactions")`).
 
-Query parameters (all optional except `page`):
+Body:
 
-| Param | Type | Notes |
+```json
+{
+  "uiFilterDesc": { "period": { "startDate": "2026-11-01", "endDate": "2026-11-30" } },
+  "uiPaginationDesc": { "type": "pageIndex", "pageIndex": 1 },
+  "withTotal": true
+}
+```
+
+`uiFilterDesc` keys (all optional; the CLI's `toFilterDesc` maps its flags to them):
+
+| Key | Type | Notes |
 |---|---|---|
-| `page` | int | 1-based, **30 transactions per page** |
-| `search` | string | full-text on description |
-| `categories[]` | string[] | accounting account numbers (e.g. `626100`) |
-| `bankAccountIds[]` | string[] | from the filters endpoint |
-| `transactionTypes[]` | string[] | from the filters endpoint |
-| `dateFrom`, `dateTo` | `YYYY-MM-DD` | inclusive range |
-| `amountFrom`, `amountTo` | number (euros) | absolute amounts |
-| `hasReceipt` | bool | `false` = "Sans justificatif" |
-| `displayIngressOutflow` | `ingress` \| `outflow` | income / expense |
-| `deleted` | `yes` \| `no` \| `both` | default: not deleted |
-| `verified` | `yes` \| `no` | "transaction vérifiée" toggle |
-| `vatType[]` | string[] | VAT nature filter |
-| `vatRate[]` | int[] | **basis points**: `2000` = 20 % |
+| `period` | `{ startDate, endDate }` `YYYY-MM-DD` | inclusive range |
+| `fullText` | string | full-text on description |
+| `accountingAccountNumber` | string[] | accounting account numbers (e.g. `626100`) |
+| `bankAccountIds` | string[] | from the filters endpoint |
+| `transactionTypes` | string[] | from the filters endpoint |
+| `amountInCentsRange` | `{ above?, under?, displayIncomeExpense? }` | cents; `income` \| `expense` |
+| `hasReceipts` | `yes` \| `no` | `no` = "Sans justificatif" |
+| `transactionIsDeleted` | `yes` \| `both` | omitted = not deleted |
+| `transactionIsVerified` | `yes` \| `no` | "transaction vérifiée" toggle |
+| `vatType` | string[] | VAT nature filter (the SPA expands `fr` to 2 values) |
+| `vatRate` | int[] | **basis points**: `2000` = 20 % |
+
+`uiPaginationDesc` is `{ type: "pageIndex", pageIndex }` (1-based, **30 per
+page**), or `{ type: "cursor", after }` behind the SPA's
+`transactionsCursorPagination` feature flag.
 
 Response:
 
 ```json
 {
-  "transactions": [ { "_id": "...", "date": "...", "description": "...",
-                      "amountInCents": -2999, "isVerified": false, "isDeleted": false,
-                      "receiptIds": ["..."], "receipts": [...], "vat": {...},
-                      "subdivisions": [ { "id": "...", "amount_in_cents": -2999,
-                                          "accounting_account": {...}, "tva_rate": 2000,
-                                          "tva_amount_in_cents": -500,
-                                          "tva_nationality": {...}, "modifiable": true,
-                                          "resource_links": [] } ] } ],
-  "subdivisionResourceLinks": [],
-  "nbTransactions": 336,
-  "toCategorizeCount": 0
+  "transactions": [ { "transactionId": "...", "date": "2026-11-27", "description": "...",
+                      "totalAmountInCents": -26826, "isVerified": false, "isDeleted": false,
+                      "transactionType": "bank", "bankAccountId": "...", "receiptIds": [],
+                      "subdivisions": [
+                        { "subdivisionId": "...", "subdivisionType": "contrepartie",
+                          "amountInCents": 26826, "accountingAccountNumber": "512001",
+                          "vat": { "type": "fr", "rate": 0, "amountInCents": 0 } },
+                        { "subdivisionId": "...", "subdivisionType": "categorie",
+                          "amountInCents": -26826, "accountingAccountNumber": "625100",
+                          "vat": { "type": "toBeDefined", "rate": 0, "amountInCents": 0 } } ] } ],
+  "subdivisionResourceLinks": {},
+  "totalMatchingTransactionsCount": 260
 }
 ```
 
-`nbTransactions` is the count **after** filtering — use it to drive pagination
-(`ceil(nbTransactions / 30)` pages).
+- `totalMatchingTransactionsCount` is the count **after** filtering, sent only
+  with `withTotal: true`. With `withTotal: false` the response carries
+  `hasMoreTransactions` and `nextCursor` instead.
+- `subdivisionType`: `contrepartie` is the bank side (not editable),
+  `categorie` the booked lines. `vat.type` `toBeDefined` = "TVA à définir".
+- `GET /api/accounting/transactions/:id` returns the same transaction model,
+  unwrapped.
+- The CLI maps this model back to its own `Transaction` shape
+  (`fromApiTransaction`): `_id`, `amountInCents`, `subdivisions[].id`,
+  `tva_rate` (null when to be defined), `modifiable`.
 
 Companion endpoints:
 
@@ -237,8 +260,8 @@ Related, per-subdivision:
 sequenceDiagram
     participant S as Script
     participant API as app.indy.fr/api
-    S->>API: GET /transactions/transactions-list?hasReceipt=false&page=N
-    API-->>S: transactions[] + nbTransactions
+    S->>API: POST /transactions { uiFilterDesc: { hasReceipts: "no" }, pageIndex: N }
+    API-->>S: transactions[] + totalMatchingTransactionsCount
     loop for each transaction to document
         S->>API: POST /receipts?transactionId=<id> (multipart file)
         API-->>S: { receipt, transaction }
@@ -254,10 +277,10 @@ sequenceDiagram
 ## Gotchas
 
 - **Rate scale**: `tvaRate` and the `vatRate[]` filter are in basis points, not percent.
-- **Amounts**: cents everywhere in payloads (`amountInCents`), euros in the `amountFrom`/`amountTo`
-  list filters. Signs matter — expenses are negative.
+- **Amounts**: cents everywhere in payloads (`amountInCents`) and in the
+  `amountInCentsRange` list filter. Signs matter — expenses are negative.
 - **Page size is fixed at 30**; there is no `limit` parameter.
-- `hasReceipt=false` returns transactions with no receipt, but Indy also *suggests* receipts from
+- `hasReceipts: "no"` returns transactions with no receipt, but Indy also *suggests* receipts from
   other transactions in the panel; a suggested receipt is not an attached one.
 - The full-edit route is `/transactions/manual/:id` even for bank-sourced transactions.
-- Deleted transactions are hidden by default; pass `deleted=both` to see them.
+- Deleted transactions are hidden by default; pass `transactionIsDeleted: "both"` to see them.
