@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$(jq --raw-output .stop_hook_active)\" = true ] && exit 0; command -v bun >/dev/null || exit 0; cd \"$CLAUDE_PROJECT_DIR\" && { bun run check && bun run test; } 1>&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
